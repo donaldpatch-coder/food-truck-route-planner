@@ -57,3 +57,9 @@ node --check shared-directory.js
 Live database verification after migration: 36 published feed records, zero forbidden account/review/photo fields. Anonymous-role assertions executed inside a rolled-back transaction passed. The context RPC was checked without exposing account IDs. The security advisor reported no new findings for this change; the preexisting unrelated `public.locations` RLS/no-policy notice and leaked-password-protection notice were unchanged.
 
 Record actual preview and production commit/deploy checks after the central endpoint is ready. Do not equate a successful SQL migration or local tests with a verified frontend cutover.
+
+## Preview evidence
+
+Netlify preview #3 completed from commit `2fee61dfb36cd7133b75c021bd5a4b0c09095ae4` (deploy `6b19f54de2585509b55cf9d1`), at `https://deploy-preview-3--myfoodtruck.netlify.app/`. The public deploy dashboard and GitHub status agree. The UI loaded its local product services, then showed the expected shared-read failure before the central service cutover. That check found a stranded live-feed loading message; the follow-up clears stale live cards, gives a readable retry instruction, and retains category matches during joined result filtering. The 13-test suite passes with the added network-failure and category-match assertions.
+
+The preview has not yet passed a live shared-directory end-to-end smoke test. Production remains on the previous main commit until that test and the central deployment gate pass.

@@ -30,6 +30,8 @@ test('an empty shared result stays empty and failures do not silently fetch a le
   assert.equal(calls, 1);
   const down = api.createClient({ fetchImpl: async () => ({ ok: false, status: 503 }) });
   await assert.rejects(down.search({ ...center }), /could not load/);
+  const networkFailure = api.createClient({ fetchImpl: async () => { throw new TypeError('Failed to fetch'); } });
+  await assert.rejects(networkFailure.search({ ...center }), /temporarily unavailable/);
   const malformed = api.createClient({ fetchImpl: async () => ({ ok: true, json: async () => ({ places: [], metadata: { ...META, usedFallback: true } }) }) });
   await assert.rejects(malformed.search({ ...center }), /unsupported response/);
 });
@@ -90,6 +92,8 @@ test('joined filters enforce radius, category, live expiry and canonical identit
   const expired = { ...near, canonicalId: 'expired', live_until: '2026-12-09T23:59:00Z' };
   const output = api.filterJoined([near, near, far, expired], { center, radiusMiles: 5, liveOnly: true, kind: 'Cafe', q: 'test', now: NOW });
   assert.deepEqual(output.map(p => p.canonicalId), ['canonical-1']);
+  const categoryMatch = { ...near, name: 'Example Cafe', categories: ['coffee_shop'] };
+  assert.deepEqual(api.filterJoined([categoryMatch], { center, radiusMiles: 5, q: 'coffee' }).map(p => p.canonicalId), ['canonical-1']);
 });
 
 test('native IDs are taken from explicit product mappings, never matching names or canonical IDs', () => {

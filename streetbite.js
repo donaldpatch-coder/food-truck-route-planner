@@ -104,7 +104,7 @@
     for(const p of active)feed.append(placeCard(p,true));
   }
   async function search(event){
-    event?.preventDefault();if(!$('search-form').reportValidity())return;const version=++searchVersion;message('search-status','Finding your local bites…');busy($('search-form'),true);
+    event?.preventDefault();if(!$('search-form').reportValidity())return;const version=++searchVersion;sharedNextCursor=null;message('search-status','Finding your local bites…');busy($('search-form'),true);
     try{
       const input=$('zip').value.trim();if(input!==centerInput){searchCenter=await locate(input);centerInput=input;}
       if(version!==searchVersion)return;message('area-label',searchCenter.label);
@@ -113,7 +113,7 @@
       message('search-status',`${savedOnly?'Saved on this device · ':''}${near} spot${near===1?'':'s'} within ${$('radius').value} miles of ${searchCenter.label}${regional?' + '+regional+' regional trucks with unconfirmed stops':''}. Distances are straight-line estimates.${useShared&&sharedNextCursor?' Showing the first matching page; narrow your search for more specific results.':''}`);
       $('results').replaceChildren();if(!places.length)renderEmpty(savedOnly?'No saved matches in this area.':'No matching spots in this radius.',savedOnly?'Save a place with the heart button, or turn Saved spots off.':'Try a wider radius or a different craving. We won’t substitute unrelated locations.', $('results'));
       for(const p of places)$('results').append(placeCard(p));renderMap(places);await refreshLive(version);
-    }catch(error){if(version===searchVersion){latestPlaces=[];$('results').replaceChildren();renderMap([]);message('search-status',error.message&&!(error.code)?error.message:'We couldn’t load listings. Please try again shortly.');}}
+    }catch(error){if(version===searchVersion){latestPlaces=[];$('results').replaceChildren();renderMap([]);$('live-feed')?.replaceChildren(el('p','Live check-ins could not be refreshed. Try Refresh spots again shortly.'));message('search-status',error.message&&!(error.code)?error.message:'We couldn’t load listings. Please try again shortly.');}}
     finally{if(version===searchVersion)busy($('search-form'),false);}
   }
   document.querySelectorAll('[data-kind]').forEach(button=>button.addEventListener('click',()=>{$('kind').value=button.dataset.kind;document.querySelectorAll('.quick-filters [data-kind]').forEach(b=>(b.classList.toggle('active',b.dataset.kind===button.dataset.kind),b.setAttribute('aria-pressed',String(b.dataset.kind===button.dataset.kind))));search();$('find').scrollIntoView({behavior:'smooth'});}));

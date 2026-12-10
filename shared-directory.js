@@ -31,6 +31,7 @@
         return body;
       } catch (error) {
         if (error.name === 'AbortError') throw new Error('The shared directory is taking longer than expected. Please try again.');
+        if (error instanceof TypeError || error instanceof SyntaxError) throw new Error('Listings are temporarily unavailable. Please try Refresh spots again shortly.');
         throw error;
       } finally { clearTimeout(timer); }
     }
@@ -86,7 +87,7 @@
     const unique = new Map();
     for (const place of places) {
       if (kind && place.kind !== kind) continue;
-      if (needle && ![place.name, place.cuisine, place.description].filter(Boolean).join(' ').toLocaleLowerCase('en-US').includes(needle)) continue;
+      if (needle && ![place.name, place.kind, place.cuisine, place.description, ...(place.categories || []).map(category => category.replace(/_/g, ' '))].filter(Boolean).join(' ').toLocaleLowerCase('en-US').includes(needle)) continue;
       const live = activeStop(place, now);
       if (liveOnly && !live) continue;
       if (point(place) && point(center) && miles(center, place) > radiusMiles) continue;
