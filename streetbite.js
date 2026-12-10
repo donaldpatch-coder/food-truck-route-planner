@@ -5,6 +5,11 @@
   if (!window.supabase) { const status = $('search-status') || $('auth-status'); if (status) status.textContent = 'The connection could not load. Please refresh and try again.'; return; }
   const db = window.supabase.createClient('https://vyjquxjxjywhrtihpzwk.supabase.co', 'sb_publishable_dnU2ePpleMBcl5Qt3kJriw_AFTeDa1w');
   window.streetbiteDb = db;
+  const directoryConfig = window.STREETBITE_SHARED_DIRECTORY || { mode: 'shared' };
+  const shared = window.StreetBiteSharedDirectory;
+  const useShared = directoryConfig.mode !== 'legacy';
+  const sharedClient = shared?.createClient({ baseUrl: directoryConfig.baseUrl || shared.DEFAULT_BASE });
+  let sharedNextCursor = null;
   let user = null, activePlace = null, signupEmail = '', searchVersion = 0;
   const el = (tag, text, cls) => { const n = document.createElement(tag); if (text) n.textContent = text; if (cls) n.className = cls; return n; };
   const safeLink = (raw) => { try { const u = new URL(raw); return ['http:', 'https:'].includes(u.protocol) ? u.href : null; } catch { return null; } };
@@ -16,21 +21,66 @@
 
   let searchCenter={latitude:42.645,longitude:-71.31,label:'Lowell, MA'}, centerInput='Lowell, MA', latestPlaces=[], savedOnly=false, map=null, markers=null;
   let saved=[];try{saved=JSON.parse(localStorage.getItem('streetbiteSavedSpots')||'[]');if(!Array.isArray(saved))saved=[];}catch{}
-  const isLive=p=>p.user_id && p.live_until && new Date(p.live_until)>new Date();
+  const ownerManaged=p=>p.owner_managed === true || !!p.user_id;
+  const isOwn=p=>p.is_owner === true || (!!user && user.id===p.user_id);
+  const isLive=p=>ownerManaged(p) && p.live_until && new Date(p.live_until)>new Date() && Number.isFinite(p.live_latitude) && Number.isFinite(p.live_longitude);
   const until=p=>new Date(p.live_until).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
   const icon=p=>p.kind==='Food truck'?'🚚':p.kind==='Cafe'?'☕':p.kind==='Bakery'?'🥐':'●';
   const fields='*';
   function savedCount(){message('saved-count',String(saved.length));}
   function toggleSaved(id,button){saved=saved.includes(id)?saved.filter(x=>x!==id):[...saved,id];try{localStorage.setItem('streetbiteSavedSpots',JSON.stringify(saved));}catch{message('search-status','Your browser could not save this spot.');}button.textContent=saved.includes(id)?'♥ Saved':'♡ Save spot';button.setAttribute('aria-pressed',String(saved.includes(id)));savedCount();if(savedOnly)search();}
   async function locate(input,address=false){const r=await fetch('/.netlify/functions/locate?'+(address?'address=':'place=')+encodeURIComponent(input));const d=await r.json();if(!r.ok)throw Error(d.error||'Location could not be found.');return d;}
+  async function localContexts(places){
+    const ids=shared.nativeIds(places), contexts=new Map();
+    for(let offset=0;offset<ids.length;offset+=200){const {data,error}=await db.rpc('streetbite_directory_context',{p_listing_ids:ids.slice(offset,offset+200)});if(error)throw Error('Local reviews and listing status could not be verified. Please try again shortly.');for(const row of data||[])contexts.set(row.id,row);}
+    return contexts;
+  }
+  async function sharedNearby({kind='',q='',liveOnly=false}={}){
+    if(!sharedClient)throw Error('The directory connection did not load. Please refresh this page.');
+    const query={latitude:searchCenter.latitude,longitude:searchCenter.longitude,radiusMiles:Number($('radius').value),kind,q};
+    // Local stop discovery is temporary product state. Its business facts must
+    // still resolve through the shared directory before a card can be displayed.
+    const liveResult=await db.rpc('streetbite_nearby',{p_lat:query.latitude,p_lng:query.longitude,p_radius:query.radiusMiles,p_live:true,p_kind:kind,p_query:q});
+    if(liveResult.error)throw Error('Live check-ins could not be verified. Please try again shortly.');
+    const liveIds=(liveResult.data||[]).filter(isLive).map(p=>p.id);
+    if(liveOnly&&!liveIds.length)return [];
+    let records=[], cursor=null;
+    if(!liveOnly){
+      const area=shared.areaFromLabel(searchCenter.label);
+      const [nearby,regional]=await Promise.all([sharedClient.search(query),area&&(!kind||kind==='Food truck')?sharedClient.search({...query,...area,unpinnedOnly:true}):Promise.resolve({places:[]})]);
+      records=[...nearby.places,...regional.places];cursor=nearby.nextCursor;
+    }
+    const seen=new Set(records.map(p=>p.id)), extraIds=[...new Set(liveIds.filter(id=>!seen.has(id)))];
+    // Bound concurrent requests when a mobile business has moved outside its base search area.
+    for(let offset=0;offset<extraIds.length;offset+=8){const rows=await Promise.all(extraIds.slice(offset,offset+8).map(id=>sharedClient.get(id)));records.push(...rows.filter(Boolean));}
+    const contexts=await localContexts(records), linked=new Set(shared.nativeIds(records));
+    const visible=records.filter(p=>!linked.has(p.id)||contexts.has(p.id)).map(p=>shared.mergeLocalContext(p,contexts.get(p.id),{center:searchCenter}));
+    if(!liveOnly)sharedNextCursor=cursor;
+    return shared.filterJoined(visible,{center:searchCenter,radiusMiles:query.radiusMiles,kind,q,liveOnly});
+  }
+  async function sharedPlaceById(id){
+    if(!sharedClient)throw Error('The directory connection did not load. Please refresh this page.');
+    const record=await sharedClient.get(id);if(!record)return null;
+    const contexts=await localContexts([record]), linked=shared.nativeIds([record]);
+    if(linked.length&&!contexts.has(record.id))return null;
+    return shared.mergeLocalContext(record,contexts.get(record.id),{center:searchCenter});
+  }
+  function sourceCredits(place,parent){
+    const credits=new Map();
+    for(const source of place.provenance||[]){const label=source.attributionText||source.sourceId,url=safeLink(source.attributionUrl||source.sourceUrl);if(label&&url)credits.set(label+'|'+url,{label,url});}
+    if(!credits.size)return;
+    const row=el('p','','small');row.append(document.createTextNode('Sources: '));
+    [...credits.values()].forEach((source,index)=>{if(index)row.append(document.createTextNode(' · '));const a=text('a',source.label,row);a.href=source.url;a.target='_blank';a.rel='noopener noreferrer';});parent.append(row);
+  }
   function placeCard(p,live=false){
     const card=el('article','','place-card'+(live?' live-card':''));
     if(p.photo_url && safeLink(p.photo_url)){const img=el('img');img.src=p.photo_url;img.alt=p.name+' — photo supplied by business';img.loading='lazy';img.referrerPolicy='no-referrer';card.append(img);}else text('div',icon(p),card,'food-symbol');
-    const meta=el('div','','card-meta');text('span',p.kind,meta,'tag');if(isLive(p))text('span','● Owner checked in',meta,'live-badge');else text('span',p.user_id?'Owner-managed':'Unclaimed',meta,'claim-label');card.append(meta);
+    const meta=el('div','','card-meta');text('span',p.kind,meta,'tag');if(isLive(p))text('span','● Owner checked in',meta,'live-badge');else text('span',ownerManaged(p)?'Owner-managed':p.data_origin==='shared_directory'&&!p.local_listing_id?'Public listing':'Unclaimed',meta,'claim-label');card.append(meta);
     text('h3',p.name,card);text('p',p.cuisine,card,'card-cuisine');
     text('p',isLive(p)?`${p.live_note||'Serving now'} · until ${until(p)}`:p.location_kind==='service_area'?'Regional truck · current stop unconfirmed':p.address,card,'stop-copy');
     text('p',p.distance_miles==null?'Distance unavailable':`${Number(p.distance_miles).toFixed(1)} miles from search point`,card,'small');
-    if(p.review_count)text('p',`★ ${Number(p.average_rating).toFixed(1)} · ${p.review_count} Street Bite review${p.review_count===1?'':'s'}`,card,'rating');else text('p','No Street Bite reviews yet',card,'small');
+    if(p.review_count)text('p',`★ ${Number(p.average_rating).toFixed(1)} · ${p.review_count} Street Bite review${p.review_count===1?'':'s'}`,card,'rating');else text('p',p.data_origin==='shared_directory'&&p.review_count==null?'Street Bite reviews are not available for this listing yet.':'No Street Bite reviews yet',card,'small');
+    sourceCredits(p,card);
     const actions=el('div','','card-actions');const view=text('button',live?'View Menu & Map ↗':'View place & reviews ↗',actions,'button');view.type='button';view.onclick=()=>openPlace(p);
     const save=text('button',saved.includes(p.id)?'♥ Saved':'♡ Save spot',actions,'save-button');save.type='button';save.setAttribute('aria-pressed',String(saved.includes(p.id)));save.onclick=()=>toggleSaved(p.id,save);card.append(actions);return card;
   }
@@ -46,7 +96,7 @@
   }
   async function refreshLive(version){
     if(!$('live-feed'))return;
-    const {data,error}=await db.rpc('streetbite_nearby',{p_lat:searchCenter.latitude,p_lng:searchCenter.longitude,p_radius:Number($('radius').value),p_live:true,p_kind:'',p_query:''});
+    let data,error;try{if(useShared)data=await sharedNearby({liveOnly:true});else({data,error}=await db.rpc('streetbite_nearby',{p_lat:searchCenter.latitude,p_lng:searchCenter.longitude,p_radius:Number($('radius').value),p_live:true,p_kind:'',p_query:''}));}catch(e){error=e;}
     if(version!==searchVersion)return;const feed=$('live-feed');feed.replaceChildren();
     if(error){text('p','Live check-ins could not load. Please refresh in a moment.',feed);return;}
     const active=(data||[]).filter(isLive);
@@ -58,12 +108,12 @@
     try{
       const input=$('zip').value.trim();if(input!==centerInput){searchCenter=await locate(input);centerInput=input;}
       if(version!==searchVersion)return;message('area-label',searchCenter.label);
-      const {data,error}=await db.rpc('streetbite_nearby',{p_lat:searchCenter.latitude,p_lng:searchCenter.longitude,p_radius:Number($('radius').value),p_kind:$('kind').value,p_live:$('live-only').checked,p_query:$('food').value.trim()});if(error)throw error;if(version!==searchVersion)return;
+      let data,error;if(useShared)data=await sharedNearby({kind:$('kind').value,q:$('food').value.trim(),liveOnly:$('live-only').checked});else({data,error}=await db.rpc('streetbite_nearby',{p_lat:searchCenter.latitude,p_lng:searchCenter.longitude,p_radius:Number($('radius').value),p_kind:$('kind').value,p_live:$('live-only').checked,p_query:$('food').value.trim()}));if(error)throw error;if(version!==searchVersion)return;
       latestPlaces=data||[];const places=latestPlaces.filter(p=>!savedOnly||saved.includes(p.id));const near=places.filter(p=>p.distance_miles!=null).length,regional=places.length-near;
-      message('search-status',`${savedOnly?'Saved on this device · ':''}${near} spot${near===1?'':'s'} within ${$('radius').value} miles of ${searchCenter.label}${regional?' + '+regional+' regional trucks with unconfirmed stops':''}. Distances are straight-line estimates.`);
+      message('search-status',`${savedOnly?'Saved on this device · ':''}${near} spot${near===1?'':'s'} within ${$('radius').value} miles of ${searchCenter.label}${regional?' + '+regional+' regional trucks with unconfirmed stops':''}. Distances are straight-line estimates.${useShared&&sharedNextCursor?' Showing the first matching page; narrow your search for more specific results.':''}`);
       $('results').replaceChildren();if(!places.length)renderEmpty(savedOnly?'No saved matches in this area.':'No matching spots in this radius.',savedOnly?'Save a place with the heart button, or turn Saved spots off.':'Try a wider radius or a different craving. We won’t substitute unrelated locations.', $('results'));
       for(const p of places)$('results').append(placeCard(p));renderMap(places);await refreshLive(version);
-    }catch(error){message('search-status',error.message&&!(error.code)?error.message:'We couldn’t load listings. Please try again shortly.');}
+    }catch(error){if(version===searchVersion){latestPlaces=[];$('results').replaceChildren();renderMap([]);message('search-status',error.message&&!(error.code)?error.message:'We couldn’t load listings. Please try again shortly.');}}
     finally{if(version===searchVersion)busy($('search-form'),false);}
   }
   document.querySelectorAll('[data-kind]').forEach(button=>button.addEventListener('click',()=>{$('kind').value=button.dataset.kind;document.querySelectorAll('.quick-filters [data-kind]').forEach(b=>(b.classList.toggle('active',b.dataset.kind===button.dataset.kind),b.setAttribute('aria-pressed',String(b.dataset.kind===button.dataset.kind))));search();$('find').scrollIntoView({behavior:'smooth'});}));
@@ -77,12 +127,15 @@
     const url=safeLink(place.website);if(url){const a=text('a','Visit website / menu ↗',detail,'button');a.href=url;a.target='_blank';a.rel='noopener noreferrer';}
     if(isLive(place)){text('p',`Owner checked in: ${place.live_address} · ${place.live_note||'Serving now'} · until ${until(place)}`,detail,'live-detail');}
     if(place.latitude!=null&&place.longitude!=null){const a=text('a','Open location in map ↗',detail,'map-detail-link');a.href=`https://www.openstreetmap.org/?mlat=${place.latitude}&mlon=${place.longitude}#map=17/${place.latitude}/${place.longitude}`;a.target='_blank';a.rel='noopener noreferrer';}
-    if(place.source_url){const a=text('a','Public listing source ↗',detail,'source-detail-link');a.href=place.source_url;a.target='_blank';a.rel='noopener noreferrer';text('p',`Source checked ${place.source_checked_on}. Details and hours may change; this is not a live opening-hours verification.`,detail,'small');}
-    if(!place.user_id){const a=text('a','Claim this listing →',detail,'claim-link');a.href='list-business.html?claim='+encodeURIComponent(place.id);text('p','Unclaimed listing. Ownership requests are reviewed before access is granted.',detail,'small');}
-    $('review-form').reset();message('review-status','');$('review-form').hidden=!user || user.id===place.user_id;$('review-signin').hidden=!!user;
-    if(user?.id===place.user_id) message('review-status','This is your business. Owners cannot review their own listings.');
+    if(safeLink(place.source_url)){const a=text('a','Public listing source ↗',detail,'source-detail-link');a.href=safeLink(place.source_url);a.target='_blank';a.rel='noopener noreferrer';text('p',`Source checked ${place.source_checked_on||'date unavailable'}. Details and hours may change; this is not a live opening-hours verification.`,detail,'small');}
+    sourceCredits(place,detail);
+    if(place.canonicalId){const a=text('a','Suggest an update →',detail,'source-detail-link');a.href='https://avavic-admin-web.onrender.com/directory?place='+encodeURIComponent(place.canonicalId)+'&product=streetbite';a.target='_blank';a.rel='noopener noreferrer';}
+    const canReview=place.data_origin!=='shared_directory'||!!place.local_listing_id;
+    if(canReview&&!ownerManaged(place)){const a=text('a','Claim this listing →',detail,'claim-link');a.href='list-business.html?claim='+encodeURIComponent(place.local_listing_id||place.id);text('p','Unclaimed listing. Ownership requests are reviewed before access is granted.',detail,'small');}
+    $('review-form').reset();message('review-status','');$('review-form').hidden=!canReview||!user||isOwn(place);$('review-signin').hidden=!canReview||!!user;
+    if(isOwn(place)) message('review-status','This is your business. Owners cannot review their own listings.');
     if(!$('place-dialog').open) $('place-dialog').showModal();
-    await loadReviews(place.id);
+    if(canReview)await loadReviews(place.local_listing_id||place.id);else $('reviews').replaceChildren(el('p','Street Bite reviews and ownership claims are not available for this shared listing yet. You can visit its website or suggest a correction above.'));
   }
   async function loadReviews(id){
     const target=$('reviews');target.replaceChildren(el('p','Loading reviews…'));
@@ -98,7 +151,7 @@
   $('search-form')?.addEventListener('submit',search);
   $('close-place')?.addEventListener('click',()=>$('place-dialog').close());
   $('review-form')?.addEventListener('submit',async e=>{
-    e.preventDefault(); if(!user || !activePlace)return;const form=e.currentTarget,values=new FormData(form);busy(form,true);message('review-status','Saving your review…');
+    e.preventDefault(); if(!user || !activePlace||(activePlace.data_origin==='shared_directory'&&!activePlace.local_listing_id))return;const form=e.currentTarget,values=new FormData(form);busy(form,true);message('review-status','Saving your review…');
     try{if(String(values.get('video_url')||'').trim()&&!window.streetbiteCreatorUI)throw Error('Video tools could not load. Refresh before sharing a video link.');const {error}=await db.from('streetbite_reviews').insert({listing_id:activePlace.id,display_name:values.get('display_name').trim(),rating:Number(values.get('rating')),body:values.get('body').trim(),dish_name:String(values.get('dish_name')||'').trim(),heat:values.get('heat')==null||values.get('heat')===''?null:Number(values.get('heat')),richness:values.get('richness')==null||values.get('richness')===''?null:Number(values.get('richness')),video_url:window.streetbiteCreatorUI?.normalizeSocial(values.get('video_url'))||'',disclosure:values.get('disclosure')||'none'});if(error)throw error;message('review-status','Your review is published. Thank you!');form.reset();form.hidden=true;await loadReviews(activePlace.id);await search();}
     catch(error){message('review-status',error.message&&!error.code?error.message:errorText(error));}finally{busy(form,false);}
   });
@@ -159,5 +212,18 @@
     catch(error){message('listing-status',errorText(error));}finally{busy(form,false);}
   });
   refreshAccount();
-  if($('search-form')){const params=new URLSearchParams(location.search);if(params.get('zip'))$('zip').value=params.get('zip');if(params.get('q'))$('food').value=params.get('q');if(params.get('kind')&&Array.from($('kind').options).some(o=>o.value===params.get('kind')))$('kind').value=params.get('kind');search().then(async()=>{const key=params.get('place'),listing=params.get('listing');if(key||/^[0-9a-f-]{36}$/i.test(listing||'')){const {data}=await db.from('streetbite_listings').select('*').eq(key?'source_key':'id',key||listing).eq('status','published').maybeSingle();if(data)openPlace(data);}});community();setInterval(()=>{if(!document.hidden&&!$('place-dialog').open)search();},60000);}
+  if($('search-form')){
+    const params=new URLSearchParams(location.search);if(params.get('zip'))$('zip').value=params.get('zip');if(params.get('q'))$('food').value=params.get('q');if(params.get('kind')&&Array.from($('kind').options).some(o=>o.value===params.get('kind')))$('kind').value=params.get('kind');
+    search().then(async()=>{
+      const key=params.get('place'),listing=params.get('listing');if(!key&&!listing)return;
+      try{
+        let id=listing,data;
+        if(key){const response=await db.from('streetbite_listings').select(useShared?'id':'*').eq('source_key',key).eq('status','published').maybeSingle();if(response.error)throw response.error;data=response.data;id=data?.id;}
+        if(useShared){if(id)data=await sharedPlaceById(id);}else if(!key){const response=await db.from('streetbite_listings').select('*').eq('id',id).eq('status','published').maybeSingle();if(response.error)throw response.error;data=response.data;}
+        if(data)await openPlace(data);else message('search-status','This listing is unavailable or awaiting source verification. Search nearby places above.');
+      }catch{message('search-status','This listing could not be verified. Please try again shortly.');}
+    });
+    community();setInterval(()=>{if(!document.hidden&&!$('place-dialog').open)search();},60000);
+  }
 })();
+
