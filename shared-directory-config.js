@@ -2,5 +2,5 @@
 window.STREETBITE_SHARED_DIRECTORY = Object.freeze({
   mode: 'shared',
   baseUrl: 'https://avavic-admin-web.onrender.com/api/public/directory',
-  release: 'shared-directory-41022-v3'
+  release: 'shared-directory-41022-v4'
 });

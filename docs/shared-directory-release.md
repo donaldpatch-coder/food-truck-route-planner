@@ -63,3 +63,9 @@ Record actual preview and production commit/deploy checks after the central endp
 Netlify preview #3 completed from commit `2fee61dfb36cd7133b75c021bd5a4b0c09095ae4` (deploy `6b19f54de2585509b55cf9d1`), at `https://deploy-preview-3--myfoodtruck.netlify.app/`. The public deploy dashboard and GitHub status agree. The UI loaded its local product services, then showed the expected shared-read failure before the central service cutover. That check found a stranded live-feed loading message; the follow-up clears stale live cards, gives a readable retry instruction, and retains category matches during joined result filtering. The 13-test suite passes with the added network-failure and category-match assertions.
 
 The preview has not yet passed a live shared-directory end-to-end smoke test. Production remains on the previous main commit until that test and the central deployment gate pass.
+
+### Regional vendor preservation
+
+The two existing unpinned trucks record `Merrimack Valley service area`, without a verified city/state or point. In the explicit Lowell, MA launch search only, Street Bite reads up to 50 published local IDs matching that exact public area label and hydrates each through the common directory. It renders those records under “Regional service areas,” preserving the source label and omitting pins and distances. This selection does not infer a town from GPS and does not attach Lowell’s regional catalog to another city.
+
+Active owner stops use a separate, radius-scoped public local stop discovery, then central native-ID hydration and local RLS context. Moving a truck beyond its base city remains supported. No account identifiers are sent to the common service. The current two regional records need no new central batch endpoint.

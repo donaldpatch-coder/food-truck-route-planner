@@ -84,6 +84,10 @@ test('regional queries require explicit geography and keep unpinned trucks unpin
   await assert.rejects(client.search({ unpinnedOnly: true }), /explicit city/);
   assert.deepEqual(api.areaFromLabel('Lowell, MA 01852'), { city: 'Lowell', region: 'MA' });
   assert.equal(api.areaFromLabel('your location'), null);
+  assert.equal(api.regionalCatalogArea('Lowell, MA 01852'), 'Merrimack Valley service area');
+  assert.equal(api.regionalCatalogArea('Boston, MA'), null);
+  assert.equal(api.regionalCatalogArea('your location'), null);
+  assert.equal(api.regionalCatalogArea('Lowell, IN'), null);
 });
 
 test('joined filters enforce radius, category, live expiry and canonical identity deduplication', () => {

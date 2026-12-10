@@ -104,5 +104,11 @@
     const match = /^([^,]+),\s*([A-Z]{2})(?:\s+\d{5})?$/.exec(String(label));
     return match ? { city: match[1].trim(), region: match[2] } : null;
   }
-  return Object.freeze({ DEFAULT_BASE, createClient, mergeLocalContext, filterJoined, nativeIds, areaFromLabel, activeStop, distanceMiles: miles });
+  function regionalCatalogArea(label) {
+    const area = areaFromLabel(label);
+    // This is the existing launch catalog's explicit service-area label. It is
+    // not a geocode, a current truck location or a regional inference from GPS.
+    return area?.city.toLowerCase() === 'lowell' && area.region === 'MA' ? 'Merrimack Valley service area' : null;
+  }
+  return Object.freeze({ DEFAULT_BASE, createClient, mergeLocalContext, filterJoined, nativeIds, areaFromLabel, regionalCatalogArea, activeStop, distanceMiles: miles });
 });

@@ -40,8 +40,13 @@
     const query={latitude:searchCenter.latitude,longitude:searchCenter.longitude,radiusMiles:Number($('radius').value),kind,q};
     // Local stop discovery is temporary product state. Its business facts must
     // still resolve through the shared directory before a card can be displayed.
-    const liveResult=await db.rpc('streetbite_nearby',{p_lat:query.latitude,p_lng:query.longitude,p_radius:query.radiusMiles,p_live:true,p_kind:kind,p_query:q});
+    const regionalArea=!liveOnly&&(!kind||kind==='Food truck')?shared.regionalCatalogArea(searchCenter.label):null;
+    const [liveResult,regionalResult]=await Promise.all([
+      db.rpc('streetbite_nearby',{p_lat:query.latitude,p_lng:query.longitude,p_radius:query.radiusMiles,p_live:true,p_kind:kind,p_query:q}),
+      regionalArea?db.from('streetbite_listings').select('id').eq('status','published').eq('kind','Food truck').eq('location_kind','service_area').eq('city',regionalArea).limit(50):Promise.resolve({data:[]})
+    ]);
     if(liveResult.error)throw Error('Live check-ins could not be verified. Please try again shortly.');
+    if(regionalResult.error)throw Error('Regional listings could not be verified. Please try again shortly.');
     const liveIds=(liveResult.data||[]).filter(isLive).map(p=>p.id);
     if(liveOnly&&!liveIds.length)return [];
     let records=[], cursor=null;
@@ -50,7 +55,7 @@
       const [nearby,regional]=await Promise.all([sharedClient.search(query),area&&(!kind||kind==='Food truck')?sharedClient.search({...query,...area,unpinnedOnly:true}):Promise.resolve({places:[]})]);
       records=[...nearby.places,...regional.places];cursor=nearby.nextCursor;
     }
-    const seen=new Set(records.map(p=>p.id)), extraIds=[...new Set(liveIds.filter(id=>!seen.has(id)))];
+    const seen=new Set(records.map(p=>p.id)), extraIds=[...new Set([...liveIds,...(regionalResult.data||[]).map(p=>p.id)].filter(id=>!seen.has(id)))];
     // Bound concurrent requests when a mobile business has moved outside its base search area.
     for(let offset=0;offset<extraIds.length;offset+=8){const rows=await Promise.all(extraIds.slice(offset,offset+8).map(id=>sharedClient.get(id)));records.push(...rows.filter(Boolean));}
     const contexts=await localContexts(records), linked=new Set(shared.nativeIds(records));
@@ -77,7 +82,7 @@
     if(p.photo_url && safeLink(p.photo_url)){const img=el('img');img.src=p.photo_url;img.alt=p.name+' — photo supplied by business';img.loading='lazy';img.referrerPolicy='no-referrer';card.append(img);}else text('div',icon(p),card,'food-symbol');
     const meta=el('div','','card-meta');text('span',p.kind,meta,'tag');if(isLive(p))text('span','● Owner checked in',meta,'live-badge');else text('span',ownerManaged(p)?'Owner-managed':p.data_origin==='shared_directory'&&!p.local_listing_id?'Public listing':'Unclaimed',meta,'claim-label');card.append(meta);
     text('h3',p.name,card);text('p',p.cuisine,card,'card-cuisine');
-    text('p',isLive(p)?`${p.live_note||'Serving now'} · until ${until(p)}`:p.location_kind==='service_area'?'Regional truck · current stop unconfirmed':p.address,card,'stop-copy');
+    text('p',isLive(p)?`${p.live_note||'Serving now'} · until ${until(p)}`:p.location_kind==='service_area'?['Regional truck',p.city,'current stop unconfirmed'].filter(Boolean).join(' · '):p.address,card,'stop-copy');
     text('p',p.distance_miles==null?'Distance unavailable':`${Number(p.distance_miles).toFixed(1)} miles from search point`,card,'small');
     if(p.review_count)text('p',`★ ${Number(p.average_rating).toFixed(1)} · ${p.review_count} Street Bite review${p.review_count===1?'':'s'}`,card,'rating');else text('p',p.data_origin==='shared_directory'&&p.review_count==null?'Street Bite reviews are not available for this listing yet.':'No Street Bite reviews yet',card,'small');
     sourceCredits(p,card);
@@ -112,7 +117,9 @@
       latestPlaces=data||[];const places=latestPlaces.filter(p=>!savedOnly||saved.includes(p.id));const near=places.filter(p=>p.distance_miles!=null).length,regional=places.length-near;
       message('search-status',`${savedOnly?'Saved on this device · ':''}${near} spot${near===1?'':'s'} within ${$('radius').value} miles of ${searchCenter.label}${regional?' + '+regional+' regional trucks with unconfirmed stops':''}. Distances are straight-line estimates.${useShared&&sharedNextCursor?' Showing the first matching page; narrow your search for more specific results.':''}`);
       $('results').replaceChildren();if(!places.length)renderEmpty(savedOnly?'No saved matches in this area.':'No matching spots in this radius.',savedOnly?'Save a place with the heart button, or turn Saved spots off.':'Try a wider radius or a different craving. We won’t substitute unrelated locations.', $('results'));
-      for(const p of places)$('results').append(placeCard(p));renderMap(places);await refreshLive(version);
+      for(const p of places.filter(p=>p.distance_miles!=null))$('results').append(placeCard(p));
+      if(regional){const heading=text('h3','Regional service areas', $('results'));heading.style.gridColumn='1 / -1';const note=text('p','These vendors have no confirmed current stop. Check each business’s schedule before visiting.', $('results'),'small');note.style.gridColumn='1 / -1';for(const p of places.filter(p=>p.distance_miles==null))$('results').append(placeCard(p));}
+      renderMap(places);await refreshLive(version);
     }catch(error){if(version===searchVersion){latestPlaces=[];$('results').replaceChildren();renderMap([]);$('live-feed')?.replaceChildren(el('p','Live check-ins could not be refreshed. Try Refresh spots again shortly.'));message('search-status',error.message&&!(error.code)?error.message:'We couldn’t load listings. Please try again shortly.');}}
     finally{if(version===searchVersion)busy($('search-form'),false);}
   }
