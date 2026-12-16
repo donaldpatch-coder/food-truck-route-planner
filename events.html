@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Local events | TheStreetBite</title>
+<meta name="description" content="Explore nearby games, live music, festivals and community events by ZIP code and date.">
+<style>
+:root{--ink:#24241d;--accent:#ffbf78}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:#faf8f3;font:16px/1.55 system-ui,sans-serif}
+header{background:var(--ink);color:#fff;padding:18px 5vw 54px}
+nav,main,.intro{max-width:1180px;margin:auto}nav{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #ffffff35;padding-bottom:16px}
+nav a{color:white;text-decoration:none;font-weight:700}nav a:first-child{color:var(--accent);font-size:1.2rem}
+nav a:hover{text-decoration:underline}h1{font-size:clamp(2rem,5vw,3.6rem);letter-spacing:-.04em;line-height:1.1;margin:32px 0 12px}
+p{margin:0;max-width:60ch}main{width:90%;margin:-24px auto 60px}avavic-events{display:block;background:white;border-radius:14px;box-shadow:0 6px 25px #112a2112;min-height:180px;overflow:clip;padding:10px}footer{margin-top:18px;font-size:.88rem}
+</style>
+<script defer src="https://avavic-admin-web.onrender.com/avavic-events.js"></script>
+</head>
+<body>
+<header><nav><a href="/">TheStreetBite</a><a href="/">Find a bite &rarr;</a></nav>
+<div class="intro"><h1>Pair a bite with an event</h1>
+<p>Explore games, festivals and live music before or after your next meal. Enter a ZIP code to see what’s nearby.</p></div></header>
+<main><avavic-events api-key="public_4596cd79c2b6dca96d983767610e51aab81889fe">The calendar needs JavaScript and a connection to AVAVIC Events. Reload to try again.</avavic-events>
+<footer>Schedules from AVAVIC Events. Check the venue and start time with the organizer before traveling.</footer></main>
+</body></html>
